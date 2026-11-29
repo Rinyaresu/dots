@@ -9,6 +9,58 @@ in
       assert !ordis.services.homelabMonitoring.enable;
       assert !ordis.services.prometheus.enable && !ordis.services.grafana.enable;
       pkgs.runCommand "ordis-monitoring-disabled" { } "touch $out";
+    checks.monitoring-edge-and-smart =
+      let
+        fixture = config.flake.nixosConfigurations.ordis.extendModules {
+          modules = [
+            {
+              services.homelabMonitoring = {
+                enable = true;
+                tunnel = {
+                  id = "00000000-0000-4000-8000-000000000001";
+                  team = "fixture-team";
+                  audience = lib.concatStrings (lib.replicate 64 "a");
+                  credentialsFile = "/run/fixture/tunnel.json";
+                };
+              };
+            }
+          ];
+        };
+        exec = fixture.config.systemd.services.grafana-cloudflared.serviceConfig.ExecStart;
+        file = builtins.appendContext (builtins.elemAt (builtins.match ".* --config=([^ ]+) .*" exec) 0) (
+          builtins.getContext exec
+        );
+        smart = ../server/monitoring/smart-metrics.jq;
+      in
+      pkgs.runCommand "monitoring-edge-and-smart"
+        {
+          nativeBuildInputs = [
+            pkgs.cloudflared
+            pkgs.jq
+            pkgs.prometheus.cli
+          ];
+        }
+        ''
+          cloudflared tunnel --config=${file} ingress validate
+          jq -e '
+            .ingress[0] | .hostname == "grafana.rinyaresu.dev" and
+            .service == "http://127.0.0.1:3000" and .originRequest.access == {
+              required: true, teamName: "fixture-team", audTag: [("a" * 64)]
+            }' ${file}
+          jq -e '.ingress[1].service == "http_status:404" and (.ingress | length == 2)' ${file}
+          printf '%s\n' '{"serial_number":"private-serial","model_name":"private-model","wwn":{"id":111},"smart_status":{"passed":false},"temperature":{"current":36}}' |
+            jq -rs -f ${smart} > output
+          diff -u - output <<'EOF'
+          homelab_smart_sample_available 1
+          homelab_smart_passed 0
+          homelab_smart_temperature_celsius 36
+          EOF
+          printf '%s\n' '{"smartctl":{"messages":[{"string":"standby"}]}}' | jq -rs -f ${smart} | grep -Fx 'homelab_smart_sample_available 0'
+          cp ${../server/monitoring/suda-alerts.yml} suda-alerts.yml
+          cp ${../server/monitoring/suda-alerts.test.yml} suda-alerts.test.yml
+          promtool test rules suda-alerts.test.yml
+          touch $out
+        '';
     packages.monitoring-runtime = pkgs.testers.runNixOSTest {
       name = "homelab-monitoring";
       nodes = {
@@ -16,6 +68,8 @@ in
           imports = [ monitoring ];
           services.homelabMonitoring = {
             enable = true;
+            lanInterface = "lo";
+            smartDevice = "/dev/null";
             adminPasswordFile = "/run/test-grafana-admin";
             grafanaSecretKeyFile = "/run/test-grafana-key";
             discordWebhookFile = "/run/test-discord-webhook";
@@ -75,6 +129,12 @@ in
         node_metrics = ordis.succeed("curl -fsS http://127.0.0.1:9100/metrics")
         assert 'node_systemd_unit_state{name="pihole-ftl.service",state="active"' in node_metrics
         assert 'node_memory_MemAvailable_bytes ' in node_metrics and 'node_network_info' not in node_metrics
+        ordis.succeed("systemctl start homelab-smart.service")
+        ordis.succeed("curl -fsS http://127.0.0.1:9100/metrics | grep -Fx 'homelab_smart_sample_available 0'")
+        assert 'node_network_receive_bytes_total{device="lo"}' in node_metrics
+        assert all('device="lo"' in line for line in node_metrics.splitlines() if line.startswith('node_network_'))
+        ordis.wait_until_succeeds("curl -fsSG --data-urlencode 'query=node_network_transmit_bytes_total' http://127.0.0.1:9090/api/v1/query | grep -q node_network_transmit_bytes_total")
+        ordis.fail("curl -fsSG --data-urlencode 'query=node_network_receive_packets_total' http://127.0.0.1:9090/api/v1/query | grep -q node_network_receive_packets_total")
         expr = shlex.quote('query=prometheus_tsdb_head_series > 0')
         ordis.wait_until_succeeds(f'curl -fsSG --data-urlencode {expr} http://127.0.0.1:9090/api/v1/query | grep -q prometheus_tsdb_head_series')
         flags = json.loads(ordis.succeed("curl -fsS http://127.0.0.1:9090/api/v1/status/flags"))["data"]

@@ -1,0 +1,55 @@
+rule_files: [suda-alerts.yml]
+evaluation_interval: 30s
+tests:
+  - interval: 30s
+    input_series:
+      - series: 'up{job="suda"}'
+        values: '1+0x40'
+      - series: 'suda_discord_connected{job="suda"}'
+        values: '0+0x4 1+0x35'
+      - series: 'suda_original_sync_pending{job="suda"}'
+        values: '1+0x4 0+0x35'
+      - series: 'suda_original_sync_retries_total{job="suda"}'
+        values: '0 1 2+0x38'
+      - series: 'suda_r2_allowance_present{job="suda"}'
+        values: '0+0x40'
+      - series: 'suda_curator_provider_paused{job="suda"}'
+        values: '1+0x40'
+      - series: 'suda_quartz_consecutive_failures{job="suda"}'
+        values: '0 1 2 3 4 0+0x35'
+    promql_expr_test:
+      - expr: 'ALERTS{alertstate="firing"}'
+        eval_time: 20m
+        exp_samples: []
+      - expr: 'ALERTS{alertstate="firing"}'
+        eval_time: 2m
+        exp_samples: []
+  - interval: 30s
+    input_series:
+      - series: 'up{job="suda-tunnel"}'
+        values: '0+0x50'
+      - series: 'suda_discord_connected{job="suda"}'
+        values: '0+0x50'
+      - series: 'suda_original_sync_pending{job="suda"}'
+        values: '1+0x50'
+      - series: 'suda_original_sync_retries_total{job="suda"}'
+        values: '0+1x50'
+      - series: 'suda_extraction_sync_conflicts{job="suda"}'
+        values: '1+0x50'
+      - series: 'suda_quartz_consecutive_failures{job="suda"}'
+        values: '0+1x50'
+      - series: 'cloudflared_tunnel_ha_connections{job="suda-tunnel"}'
+        values: '0+0x50'
+    promql_expr_test:
+      - expr: 'ALERTS{alertstate="firing"}'
+        eval_time: 1m
+        exp_samples: []
+      - expr: 'ALERTS{alertstate="firing"}'
+        eval_time: 20m
+        exp_samples:
+          - { labels: 'ALERTS{alertname="SudaMetricsUnreachable",alertstate="firing",job="suda-tunnel"}', value: 1 }
+          - { labels: 'ALERTS{alertname="SudaDiscordDisconnected",alertstate="firing",job="suda"}', value: 1 }
+          - { labels: 'ALERTS{alertname="SudaVaultRetriesPersist",alertstate="firing",job="suda"}', value: 1 }
+          - { labels: 'ALERTS{alertname="SudaVaultConflict",alertstate="firing",job="suda"}', value: 1 }
+          - { labels: 'ALERTS{alertname="SudaQuartzPublicationFailing",alertstate="firing",job="suda"}', value: 1 }
+          - { labels: 'ALERTS{alertname="SudaTunnelDisconnected",alertstate="firing",job="suda-tunnel"}', value: 1 }

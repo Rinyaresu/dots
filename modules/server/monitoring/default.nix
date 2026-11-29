@@ -39,6 +39,24 @@
           target = "${host}:5053";
         }
       ];
+      tunnelConfig = pkgs.writeText "grafana-cloudflared.json" (
+        builtins.toJSON {
+          tunnel = cfg.tunnel.id;
+          credentials-file = "/run/credentials/grafana-cloudflared.service/tunnel.json";
+          ingress = [
+            {
+              hostname = "grafana.rinyaresu.dev";
+              service = "http://${host}:3000";
+              originRequest.access = {
+                required = true;
+                teamName = cfg.tunnel.team;
+                audTag = [ cfg.tunnel.audience ];
+              };
+            }
+            { service = "http_status:404"; }
+          ];
+        }
+      );
       panels = [
         {
           title = "DNS probes";
@@ -63,6 +81,26 @@
         {
           title = "Critical units active";
           expr = ''node_systemd_unit_state{state="active"}'';
+        }
+        {
+          title = "Host and drive temperatures (°C)";
+          expr = ''{__name__=~"node_hwmon_temp_celsius|homelab_smart_temperature_celsius"}'';
+        }
+        {
+          title = "Drive SMART passed (1 = yes)";
+          expr = "homelab_smart_passed";
+        }
+        {
+          title = "Drive SMART sample available";
+          expr = "homelab_smart_sample_available";
+        }
+        {
+          title = "LAN RX (bytes/s)";
+          expr = "rate(node_network_receive_bytes_total[5m])";
+        }
+        {
+          title = "LAN TX (bytes/s)";
+          expr = "rate(node_network_transmit_bytes_total[5m])";
         }
         {
           title = "Active Prometheus series";
@@ -109,7 +147,7 @@
             rules = [
               {
                 alert = "HomelabScrapeFailed";
-                expr = "up == 0";
+                expr = ''up{job!~"suda|suda-tunnel"} == 0'';
                 for = "3m";
                 annotations.summary = "Monitoring scrape failed. Check the job in Grafana.";
               }
@@ -156,11 +194,24 @@
             lib.types.submodule {
               options = {
                 id = lib.mkOption { type = lib.types.strMatching "[0-9a-f-]{36}"; };
-                credentialsFile = lib.mkOption { type = lib.types.str; };
+                credentialsFile = lib.mkOption { type = lib.types.strMatching "/.*"; };
+                team = lib.mkOption { type = lib.types.strMatching "[a-z0-9][a-z0-9-]*"; };
+                audience = lib.mkOption { type = lib.types.strMatching "[0-9a-f]{64}"; };
               };
             }
           );
         };
+        lanInterface = lib.mkOption {
+          type = lib.types.strMatching "[a-zA-Z0-9_-]+";
+          default = "eno1";
+          description = "Only this interface contributes aggregate RX/TX byte counters.";
+        };
+        smartDevice = lib.mkOption {
+          type = lib.types.nullOr (lib.types.strMatching "/dev/[a-zA-Z0-9/._:+-]+");
+          default = null;
+          description = "Verified whole drive to query read-only. Null disables SMART; never scans devices.";
+        };
+        sudaAlerts.enable = lib.mkEnableOption "persistent Suda health alerts (with its local scrape jobs)";
         discordWebhookFile = lib.mkOption {
           type = lib.types.nullOr lib.types.str;
           default = null;
@@ -168,14 +219,6 @@
         };
       };
       config = lib.mkIf cfg.enable {
-        services.cloudflared.enable = lib.mkIf (cfg.tunnel != null) true;
-        services.cloudflared.tunnels = lib.optionalAttrs (cfg.tunnel != null) {
-          ${cfg.tunnel.id} = {
-            inherit (cfg.tunnel) credentialsFile;
-            ingress."grafana.rinyaresu.dev" = "http://${host}:3000";
-            default = "http_status:404";
-          };
-        };
         services.grafana = {
           enable = true;
           settings = {
@@ -237,10 +280,21 @@
           };
           retentionTime = "30d";
           extraFlags = [ "--storage.tsdb.retention.size=4GB" ];
-          ruleFiles = [ alertRules ];
+          ruleFiles = [ alertRules ] ++ lib.optional cfg.sudaAlerts.enable ./suda-alerts.yml;
           scrapeConfigs = [
             (localJob "prometheus" 9090)
-            (localJob "node" 9100)
+            (
+              (localJob "node" 9100)
+              // {
+                metric_relabel_configs = [
+                  {
+                    source_labels = [ "__name__" ];
+                    regex = "node_network_(receive|transmit)_bytes_total|node_(cpu|filesystem|load|memory|systemd).*|node_disk_(io|read|written|write|discard|flush).*|node_hwmon_temp_celsius|homelab_smart_.*";
+                    action = "keep";
+                  }
+                ];
+              }
+            )
           ]
           ++ map dnsJob dnsJobs;
           alertmanagers = lib.optional (cfg.discordWebhookFile != null) {
@@ -280,15 +334,23 @@
                 "cpu"
                 "diskstats"
                 "filesystem"
+                "hwmon"
                 "loadavg"
                 "meminfo"
+                "netdev"
                 "systemd"
-              ];
+              ]
+              ++ lib.optional (cfg.smartDevice != null) "textfile";
               extraFlags = [
                 "--collector.disable-defaults"
+                "--path.udev.data=/run/homelab-monitoring-no-udev"
+                "--no-collector.netdev.address-info"
+                "--no-collector.netdev.label-ifalias"
+                "--collector.netdev.device-include=^${cfg.lanInterface}$"
                 "--collector.filesystem.mount-points-include=^/$"
                 "--collector.systemd.unit-include=(pihole-ftl|dnscrypt-proxy|sshd|tailscaled)\\.service"
-              ];
+              ]
+              ++ lib.optional (cfg.smartDevice != null) "--collector.textfile.directory=/run/homelab-smart";
             };
             blackbox = {
               enable = true;
@@ -315,17 +377,59 @@
           MemoryHigh = "768M";
           MemoryMax = "1G";
         };
+        systemd.tmpfiles.rules = lib.optional (
+          cfg.smartDevice != null
+        ) "d /run/homelab-smart 0755 root root -";
+        systemd.timers.homelab-smart = lib.mkIf (cfg.smartDevice != null) {
+          wantedBy = [ "timers.target" ];
+          timerConfig = {
+            OnBootSec = "1m";
+            OnUnitInactiveSec = "5m";
+          };
+        };
         systemd.services =
           lib.genAttrs [ "prometheus" "prometheus-node-exporter" "prometheus-blackbox-exporter" ] (_: {
             serviceConfig.Slice = "monitoring.slice";
           })
           // lib.optionalAttrs (cfg.tunnel != null) {
-            "cloudflared-tunnel-${cfg.tunnel.id}" = {
-              environment.TUNNEL_METRICS = "127.0.0.1:0";
-              serviceConfig.Slice = "monitoring.slice";
+            grafana-cloudflared = {
+              wantedBy = [ "multi-user.target" ];
+              wants = [ "network-online.target" ];
+              after = [ "network-online.target" ];
+              serviceConfig = {
+                ExecStart = "${pkgs.cloudflared}/bin/cloudflared tunnel --config=${tunnelConfig} --metrics=127.0.0.1:0 --no-autoupdate run";
+                LoadCredential = "tunnel.json:${cfg.tunnel.credentialsFile}";
+                DynamicUser = true;
+                NoNewPrivileges = true;
+                Restart = "on-failure";
+                Slice = "monitoring.slice";
+              };
             };
           }
           // {
+            homelab-smart = lib.mkIf (cfg.smartDevice != null) {
+              serviceConfig = {
+                Type = "oneshot";
+                RuntimeDirectory = "homelab-smart";
+                RuntimeDirectoryMode = "0755";
+                RuntimeDirectoryPreserve = true;
+                TimeoutStartSec = "20s";
+                ProtectSystem = "strict";
+                ProtectHome = true;
+                PrivateNetwork = true;
+                DevicePolicy = "closed";
+                DeviceAllow = "${cfg.smartDevice} r";
+                NoNewPrivileges = true;
+                Slice = "monitoring.slice";
+              };
+              script = ''
+                cd /run/homelab-smart
+                umask 022
+                { ${pkgs.smartmontools}/bin/smartctl -H -A -j -n standby ${lib.escapeShellArg cfg.smartDevice} 2>/dev/null || true; } |
+                  ${pkgs.jq}/bin/jq -rs -f ${./smart-metrics.jq} > smart.tmp
+                mv -f smart.tmp smart.prom
+              '';
+            };
             grafana.serviceConfig = {
               Slice = "monitoring.slice";
               LoadCredential = [
