@@ -290,6 +290,15 @@ pkgs.testers.runNixOSTest {
         assert server.succeed("systemctl show -P MainPID pihole-ftl").strip() != pid
         client.succeed(f"{verified} --interface 192.168.1.65 {endpoint} -o /dev/null")
         operational()
+        with subtest("FTL started without LAN IPv4 does not recover its HTTPS listener"):
+            server.succeed("systemctl stop pihole-ftl; ip addr del 192.168.1.196/24 dev eth1; systemctl start pihole-ftl")
+            server.succeed("curl -fsS --max-time 3 http://127.0.0.1:8080/admin/ -o /dev/null")
+            server.fail("ss -ltn | grep -F '192.168.1.196:443'")
+            server.succeed("ip addr add 192.168.1.196/24 dev eth1")
+            operational()
+            client.fail(f"{verified} --interface 192.168.1.65 {endpoint} -o /dev/null")
+            server.succeed("systemctl restart pihole-ftl")
+            client.succeed(f"{verified} --interface 192.168.1.65 {endpoint} -o /dev/null")
         server.wait_until_succeeds(
             "sqlite3 /var/lib/pihole/pihole-FTL.db \"SELECT count(DISTINCT domain) FROM queries WHERE client='192.168.1.65' AND domain IN ('allowed.fixture.example.com','ads.fixture.example.com')\" | grep -Fx 2",
             timeout=100,
