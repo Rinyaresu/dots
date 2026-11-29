@@ -276,8 +276,17 @@
             node = {
               enable = true;
               listenAddress = host;
-              enabledCollectors = [ "systemd" ];
+              enabledCollectors = [
+                "cpu"
+                "diskstats"
+                "filesystem"
+                "loadavg"
+                "meminfo"
+                "systemd"
+              ];
               extraFlags = [
+                "--collector.disable-defaults"
+                "--collector.filesystem.mount-points-include=^/$"
                 "--collector.systemd.unit-include=(pihole-ftl|dnscrypt-proxy|sshd|tailscaled)\\.service"
               ];
             };

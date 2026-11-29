@@ -72,6 +72,9 @@ in
         for job in ["pihole-dns", "dnscrypt-dns"]:
             expr = shlex.quote(f'query=probe_success{{job="{job}"}} == 1')
             ordis.wait_until_succeeds(f'curl -fsSG --data-urlencode {expr} http://127.0.0.1:9090/api/v1/query | grep -q {job}')
+        node_metrics = ordis.succeed("curl -fsS http://127.0.0.1:9100/metrics")
+        assert 'node_systemd_unit_state{name="pihole-ftl.service",state="active"' in node_metrics
+        assert 'node_memory_MemAvailable_bytes ' in node_metrics and 'node_network_info' not in node_metrics
         expr = shlex.quote('query=prometheus_tsdb_head_series > 0')
         ordis.wait_until_succeeds(f'curl -fsSG --data-urlencode {expr} http://127.0.0.1:9090/api/v1/query | grep -q prometheus_tsdb_head_series')
         flags = json.loads(ordis.succeed("curl -fsS http://127.0.0.1:9090/api/v1/status/flags"))["data"]
