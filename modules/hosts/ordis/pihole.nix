@@ -45,6 +45,10 @@ in
     {
       imports = [
         pihole
+        (import ./_pihole-lan-ipv4.nix {
+          interface = "eno1";
+          address = lan;
+        })
         (import ./_pihole-link-local.nix {
           interface = "eno1";
           address = "fe80::196:53";
