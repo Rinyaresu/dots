@@ -13,6 +13,10 @@ pkgs.testers.runNixOSTest {
     server = { lib, ... }: {
       imports = [
         piholeModule
+        (import ../modules/hosts/ordis/_pihole-lan-ipv4.nix {
+          interface = "eth1";
+          address = "192.168.1.196";
+        })
         (import ../modules/hosts/ordis/_pihole-link-local.nix {
           interface = "eth1";
           address = "fe80::196:53";
@@ -25,12 +29,25 @@ pkgs.testers.runNixOSTest {
         "raw.githubusercontent.com"
         "github.com"
       ];
-      networking.interfaces.eth1.ipv4.addresses = lib.mkForce [
-        {
-          address = "192.168.1.196";
-          prefixLength = 24;
-        }
-      ];
+      networking.interfaces.eth1 = {
+        useDHCP = lib.mkForce false;
+        ipv4.addresses = lib.mkForce [ ];
+      };
+      systemd.services.test-lan-ipv4 = {
+        wantedBy = [ "multi-user.target" ];
+        after = [ "network.target" ];
+        path = [ pkgs.iproute2 ];
+        serviceConfig = {
+          Type = "oneshot";
+          TimeoutStartSec = "40s";
+        };
+        script = ''
+          if [[ -e /var/lib/pihole/test-delay-ipv4 ]]; then
+            until [[ -e /run/test-release-ipv4 ]]; do sleep 0.1; done
+          fi
+          ip -4 address replace 192.168.1.196/24 dev eth1
+        '';
+      };
       virtualisation.vlans = [
         1
         2
@@ -290,8 +307,10 @@ pkgs.testers.runNixOSTest {
         assert server.succeed("systemctl show -P MainPID pihole-ftl").strip() != pid
         client.succeed(f"{verified} --interface 192.168.1.65 {endpoint} -o /dev/null")
         operational()
-        with subtest("FTL started without LAN IPv4 does not recover its HTTPS listener"):
-            server.succeed("systemctl stop pihole-ftl; ip addr del 192.168.1.196/24 dev eth1; systemctl start pihole-ftl")
+        with subtest("missing LAN IPv4 reproduces the failed HTTPS bind but does not block DNS indefinitely"):
+            server.succeed("systemctl stop pihole-ftl; ip addr del 192.168.1.196/24 dev eth1; timeout 30s systemctl start pihole-ftl")
+            server.succeed("journalctl -b -u pihole-lan-ipv4 --grep='Pi-hole LAN IPv4 not ready' --no-pager -o cat | grep -F 'allowing DNS and loopback startup'")
+            server.succeed("grep -F 'cannot bind to 192.168.1.196:443os: 99' /var/log/pihole/webserver.log")
             server.succeed("curl -fsS --max-time 3 http://127.0.0.1:8080/admin/ -o /dev/null")
             server.fail("ss -ltn | grep -F '192.168.1.196:443'")
             server.succeed("ip addr add 192.168.1.196/24 dev eth1")
@@ -354,11 +373,16 @@ pkgs.testers.runNixOSTest {
         server.wait_until_succeeds("systemctl is-active --quiet pihole-ftl.service")
         operational()
 
-    with subtest("reboot retains credential, declarative config, gravity and custom entry"):
+    with subtest("reboot waits for delayed LAN IPv4, then serves HTTPS and retains DNS state"):
+        server.succeed("touch /var/lib/pihole/test-delay-ipv4")
         old_boot = server.succeed("cat /proc/sys/kernel/random/boot_id").strip()
         server.shutdown()
         server.start()
+        server.wait_until_succeeds("test $(systemctl show -P SubState pihole-lan-ipv4) = start", timeout=10)
+        server.succeed("test -z \"$(ip -4 -o addr show dev eth1 to 192.168.1.196/32)\" && ! systemctl is-active --quiet pihole-ftl && touch /run/test-release-ipv4")
         server.wait_for_unit("pihole-ftl.service")
+        server.succeed("rm /var/lib/pihole/test-delay-ipv4")
+        client.succeed(f"{verified} --interface 192.168.1.65 {endpoint} -o /dev/null")
         server.succeed("systemctl start pihole-ftl-setup.service")
         operational()
         dns("persist.fixture.example.com", expected="0.0.0.0")
