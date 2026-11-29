@@ -1,0 +1,38 @@
+groups:
+  - name: suda
+    rules:
+      - alert: SudaMetricsUnreachable
+        expr: up{job=~"suda|suda-tunnel"} == 0
+        for: 5m
+        annotations:
+          summary: Suda perdeu um endpoint local de monitoramento por 5 min. Confira o serviço no Grafana.
+      - alert: SudaDiscordDisconnected
+        expr: suda_discord_connected{job="suda"} == 0
+        for: 10m
+        annotations:
+          summary: Suda está desconectado do Discord há 10 min. Confira o gateway e a captura.
+      - alert: SudaVaultRetriesPersist
+        expr: >-
+          (increase(suda_original_sync_retries_total{job="suda"}[5m]) >= 2)
+          and (suda_original_sync_pending{job="suda"} > 0)
+        for: 15m
+        annotations:
+          summary: Suda acumula retentativas de originais há 15 min. Confira a sincronização com o vault.
+      - alert: SudaVaultConflict
+        expr: >-
+          (suda_extraction_sync_conflicts{job="suda"} > 0) or
+          ((increase(suda_original_sync_conflicts_total{job="suda"}[30m]) > 0)
+          and (suda_original_sync_pending{job="suda"} > 0))
+        for: 5m
+        annotations:
+          summary: Suda detectou conflito persistente no vault. Confira os registros sem sobrescrever originais.
+      - alert: SudaQuartzPublicationFailing
+        expr: suda_quartz_consecutive_failures{job="suda"} >= 3
+        for: 5m
+        annotations:
+          summary: Publicações Quartz continuam falhando. Confira a versão publicada e o publicador.
+      - alert: SudaTunnelDisconnected
+        expr: cloudflared_tunnel_ha_connections{job="suda-tunnel"} == 0
+        for: 10m
+        annotations:
+          summary: O Tunnel do Suda está sem conexões há 10 min. Confira o conector da biblioteca.
