@@ -2,7 +2,6 @@
   flake.modules.homeManager.desktop-personal =
     { lib, pkgs, ... }:
     let
-      # Use the upstream release binary without adding another nixpkgs input.
       omp = pkgs.stdenv.mkDerivation (finalAttrs: {
         pname = "omp";
         version = "19.7.0";
@@ -15,7 +14,6 @@
         nativeBuildInputs = [ pkgs.autoPatchelfHook ];
         buildInputs = [ pkgs.stdenv.cc.cc.lib ];
         dontUnpack = true;
-        # Preserve Bun's embedded program in the release executable.
         dontStrip = true;
 
         installPhase = ''
