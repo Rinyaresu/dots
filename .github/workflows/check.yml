@@ -101,6 +101,16 @@ jobs:
       - uses: cachix/install-nix-action@3dc140bfc76c49fbd4dd958429132e3746bcb086
       - *reclaim-space
       - name: Build NixOS toplevel
+        if: matrix.host != 'desktop'
         env:
           HOST: ${{ matrix.host }}
         run: nix build --no-link --no-write-lock-file -L ".#nixosConfigurations.${HOST}.config.system.build.toplevel"
+      - name: Build desktop without the private Tern archive
+        if: matrix.host == 'desktop'
+        run: |
+          drv=$(nix eval --raw --no-write-lock-file .#nixosConfigurations.desktop --apply '
+            desktop: (desktop.extendModules {
+              modules = [ { home-manager.users.rinyaresu.programs.stencil-tern.enable = false; } ];
+            }).config.system.build.toplevel.drvPath
+          ')
+          nix build --no-link -L "${drv}^out"

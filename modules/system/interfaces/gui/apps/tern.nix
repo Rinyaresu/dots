@@ -1,6 +1,11 @@
 {
   flake.modules.homeManager.desktop-personal =
-    { lib, pkgs, ... }:
+    {
+      config,
+      lib,
+      pkgs,
+      ...
+    }:
     let
       tern = pkgs.stdenv.mkDerivation (finalAttrs: {
         pname = "stencil-tern";
@@ -72,20 +77,28 @@
       });
     in
     {
-      home.packages = [ tern ];
-      xdg.desktopEntries."so.stencil.tern" = {
-        name = "Tern";
-        exec = lib.getExe tern;
-        icon = "utilities-terminal";
-        terminal = false;
-        settings = {
-          StartupWMClass = "so.stencil.tern";
-          X-TerminalArgExec = "-e";
+      options.programs.stencil-tern.enable = lib.mkOption {
+        type = lib.types.bool;
+        default = true;
+        description = "Install Stencil Tern using the manually downloaded beta archive.";
+      };
+
+      config = lib.mkIf config.programs.stencil-tern.enable {
+        home.packages = [ tern ];
+        xdg.desktopEntries."so.stencil.tern" = {
+          name = "Tern";
+          exec = lib.getExe tern;
+          icon = "utilities-terminal";
+          terminal = false;
+          settings = {
+            StartupWMClass = "so.stencil.tern";
+            X-TerminalArgExec = "-e";
+          };
+          categories = [
+            "System"
+            "TerminalEmulator"
+          ];
         };
-        categories = [
-          "System"
-          "TerminalEmulator"
-        ];
       };
     };
 }
