@@ -27,7 +27,11 @@
 
   flake.modules.homeManager.desktop-personal = { pkgs, ... }: {
     home.packages = [ pkgs.nodejs_24 ];
-    home.sessionPath = [ "$HOME/.pi/agent/bin" ];
+    home.sessionPath = [
+      "$HOME/.pi/agent/bin"
+      # Pi Roam: its installer links pi-roam here (no Nix package upstream yet).
+      "$HOME/.local/bin"
+    ];
   };
 
   flake.modules.homeManager.base = {
