@@ -69,13 +69,7 @@ No primeiro login, desbloqueie a identidade SSH quando o askpass solicitar. O `p
 
 O desktop também instala [Oh My Pi](https://omp.sh) como `omp`, sem substituir `pi` ou `ai`. Atualize a versão e o hash do binário oficial no [módulo do OMP](modules/system/interfaces/cli/ai/omp.nix), não com `omp update`.
 
-O Tern da Stencil usa um arquivo do beta que não está no Git. Baixe a versão Linux x86-64 no [portal da Stencil](https://build.stencil.so/tern). Antes do build, importe o arquivo para o Nix store:
-
-```sh
-nix store prefetch-file "file://$HOME/Downloads/Tern-0.9.58-linux-x86_64.tar.gz"
-```
-
-O [módulo do Tern](modules/system/interfaces/gui/apps/tern.nix) fixa a versão e o SHA-256. Guarde o arquivo fora do Git caso precise importá-lo novamente. O build normal do desktop precisa desse arquivo no store. A CI pública compila uma variante do mesmo desktop com `programs.stencil-tern.enable = false`, sem acesso ao tarball; valide localmente o build completo ao mudar o Tern. Para atualizar, troque a versão e o hash no módulo. Não use o atualizador do aplicativo para a instalação no Nix store.
+O desktop também instala [Tern](https://stencil.so/tern) a partir da [release oficial Linux x86-64](https://github.com/stencil-hq/tern/releases), sem download manual. Para atualizar, troque a versão e o SHA-256 no [módulo do Tern](modules/system/interfaces/gui/apps/tern.nix), não pelo atualizador do aplicativo.
 
 O serviço de restore inicia automaticamente no login e volta a rodar quando os manifestos da extensão mudam, inclusive após um `git pull` do Agent. Falhas transitórias geram nova tentativa e ficam no journal de `pi-config-restore.service`. Uma atualização válida troca as dependências de forma atômica e mantém o conjunto anterior no diretório de estado do usuário (`pi-extension-deps/`). Na primeira migração, um `node_modules` sem registro é adotado apenas se seu conteúdo corresponder a uma instalação validada pelo lockfile. Se divergir, a árvore inteira é guardada como backup antes de usar as novas dependências; edições nela não são reaplicadas. Uma árvore já gerenciada que for alterada ou ficar incompleta não é substituída automaticamente.
 

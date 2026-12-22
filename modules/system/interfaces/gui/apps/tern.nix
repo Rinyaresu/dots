@@ -1,23 +1,14 @@
 {
   flake.modules.homeManager.desktop-personal =
-    {
-      config,
-      lib,
-      pkgs,
-      ...
-    }:
+    { lib, pkgs, ... }:
     let
       tern = pkgs.stdenv.mkDerivation (finalAttrs: {
         pname = "stencil-tern";
-        version = "0.9.58";
+        version = "1.0.2";
 
-        src = pkgs.requireFile rec {
-          name = "Tern-${finalAttrs.version}-linux-x86_64.tar.gz";
-          hash = "sha256-r/Qvk9S3+UAptAaJpCd564NULP4JdVgm1J28f13EGTQ=";
-          message = ''
-            Download ${name} from https://build.stencil.so/tern.
-            Run nix store prefetch-file "file://$PWD/${name}" from the download directory.
-          '';
+        src = pkgs.fetchurl {
+          url = "https://github.com/stencil-hq/tern/releases/download/v${finalAttrs.version}/Tern-${finalAttrs.version}-linux-x86_64.tar.gz";
+          hash = "sha256-NGXfcuDQF6ykElnilY/edklBXGs4fJDXm1Hfv5K0Bbo=";
         };
 
         nativeBuildInputs = [
@@ -71,34 +62,28 @@
         meta = {
           description = "Tern terminal from Stencil";
           homepage = "https://stencil.so/tern";
+          license = lib.licenses.mit;
+          sourceProvenance = [ lib.sourceTypes.binaryNativeCode ];
           mainProgram = "tern";
           platforms = [ "x86_64-linux" ];
         };
       });
     in
     {
-      options.programs.stencil-tern.enable = lib.mkOption {
-        type = lib.types.bool;
-        default = true;
-        description = "Install Stencil Tern using the manually downloaded beta archive.";
-      };
-
-      config = lib.mkIf config.programs.stencil-tern.enable {
-        home.packages = [ tern ];
-        xdg.desktopEntries."so.stencil.tern" = {
-          name = "Tern";
-          exec = lib.getExe tern;
-          icon = "utilities-terminal";
-          terminal = false;
-          settings = {
-            StartupWMClass = "so.stencil.tern";
-            X-TerminalArgExec = "-e";
-          };
-          categories = [
-            "System"
-            "TerminalEmulator"
-          ];
+      home.packages = [ tern ];
+      xdg.desktopEntries."so.stencil.tern" = {
+        name = "Tern";
+        exec = lib.getExe tern;
+        icon = "utilities-terminal";
+        terminal = false;
+        settings = {
+          StartupWMClass = "so.stencil.tern";
+          X-TerminalArgExec = "-e";
         };
+        categories = [
+          "System"
+          "TerminalEmulator"
+        ];
       };
     };
 }
